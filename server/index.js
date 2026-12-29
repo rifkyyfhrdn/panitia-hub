@@ -55,6 +55,22 @@ function sanitizeActor(actor) {
   return (typeof actor === 'string' && actor.trim()) ? actor.trim().slice(0, 60) : 'Tim Panitia';
 }
 
+function normalizeExternalUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Protokol URL harus http:// atau https://');
+    }
+    return parsed.href;
+  } catch {
+    throw new Error('Format tautan (URL) tidak valid.');
+  }
+}
+
 function getAllState() {
   const event = db.prepare('SELECT * FROM event_meta WHERE id = 1').get();
   const divisions = db.prepare(`
@@ -376,7 +392,10 @@ app.delete('/api/members/:id', (req, res) => {
 // --- TASKS (JOBDESK) ---
 app.post('/api/tasks', upload.single('attachment'), (req, res) => {
   try {
-    const { title, description, division_id, pic_id, priority, status, start_date, deadline, progress, actor } = req.body;
+    const {
+      title, description, division_id, pic_id, priority, status,
+      start_date, deadline, progress, actor, attachment_url, attachment_label,
+    } = req.body;
     if (!title || !title.trim()) return res.status(400).json({ error: 'Judul jobdesk wajib diisi.' });
     if (!division_id) return res.status(400).json({ error: 'Divisi wajib dipilih.' });
     if (!deadline) return res.status(400).json({ error: 'Deadline wajib diisi.' });
@@ -391,12 +410,26 @@ app.post('/api/tasks', upload.single('attachment'), (req, res) => {
     const divId = Number(division_id);
     const picId = pic_id ? Number(pic_id) : null;
 
+    let attName = null;
+    let attStored = null;
+    let attSize = null;
+    let attUrl = null;
+
+    if (req.file) {
+      attName = req.file.originalname;
+      attStored = req.file.filename;
+      attSize = req.file.size;
+    } else if (attachment_url && attachment_url.trim()) {
+      attUrl = normalizeExternalUrl(attachment_url);
+      attName = (attachment_label && attachment_label.trim()) || new URL(attUrl).hostname.replace(/^www\./, '');
+    }
+
     const info = db.prepare(`
       INSERT INTO tasks (
         title, description, division_id, pic_id, priority, status, progress,
-        start_date, deadline, attachment_name, attachment_stored, attachment_size,
+        start_date, deadline, attachment_name, attachment_stored, attachment_size, attachment_url,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       title.trim(),
       (description || '').trim(),
@@ -407,9 +440,10 @@ app.post('/api/tasks', upload.single('attachment'), (req, res) => {
       computedProgress,
       startDate <= deadline ? startDate : deadline,
       deadline,
-      req.file ? req.file.originalname : null,
-      req.file ? req.file.filename : null,
-      req.file ? req.file.size : null,
+      attName,
+      attStored,
+      attSize,
+      attUrl,
       now,
       now
     );
@@ -419,7 +453,7 @@ app.post('/api/tasks', upload.single('attachment'), (req, res) => {
     broadcastChange('tasks');
     res.status(201).json({ id: Number(info.lastInsertRowid), state: getAllState() });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(400).json({ error: err.message });
   }
 });
 
@@ -456,16 +490,28 @@ app.put('/api/tasks/:id', upload.single('attachment'), (req, res) => {
     let attName = existing.attachment_name;
     let attStored = existing.attachment_stored;
     let attSize = existing.attachment_size;
+    let attUrl = existing.attachment_url || null;
 
     if (req.body.remove_attachment === 'true') {
       attName = null;
       attStored = null;
       attSize = null;
+      attUrl = null;
     }
     if (req.file) {
       attName = req.file.originalname;
       attStored = req.file.filename;
       attSize = req.file.size;
+      attUrl = null;
+    } else if (req.body.attachment_url !== undefined) {
+      const normalized = normalizeExternalUrl(req.body.attachment_url);
+      if (normalized) {
+        attUrl = normalized;
+        attStored = null;
+        attSize = null;
+        attName = (req.body.attachment_label && req.body.attachment_label.trim())
+          || new URL(normalized).hostname.replace(/^www\./, '');
+      }
     }
 
     const now = new Date().toISOString();
@@ -473,9 +519,9 @@ app.put('/api/tasks/:id', upload.single('attachment'), (req, res) => {
       UPDATE tasks
       SET title = ?, description = ?, division_id = ?, pic_id = ?, priority = ?, status = ?,
           progress = ?, start_date = ?, deadline = ?, attachment_name = ?, attachment_stored = ?,
-          attachment_size = ?, updated_at = ?
+          attachment_size = ?, attachment_url = ?, updated_at = ?
       WHERE id = ?
-    `).run(title, description, divisionId, picId, priority, status, progress, startDate, deadline, attName, attStored, attSize, now, id);
+    `).run(title, description, divisionId, picId, priority, status, progress, startDate, deadline, attName, attStored, attSize, attUrl, now, id);
 
     const actionType = status !== existing.status ? 'status' : 'ubah';
     const summary = actionType === 'status'
@@ -485,7 +531,7 @@ app.put('/api/tasks/:id', upload.single('attachment'), (req, res) => {
     broadcastChange('tasks');
     res.json({ state: getAllState() });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(400).json({ error: err.message });
   }
 });
 
@@ -519,37 +565,69 @@ app.delete('/api/tasks/:id', (req, res) => {
 // --- DOCUMENTS ---
 app.post('/api/documents', upload.single('file'), (req, res) => {
   try {
-    if (!req.file) return res.status(400).json({ error: 'File dokumen wajib diunggah.' });
-    const { title, category, division_id, description, uploaded_by } = req.body;
-    const docTitle = (title && title.trim()) ? title.trim() : req.file.originalname;
+    const { title, category, division_id, description, uploaded_by, external_url } = req.body;
+    const hasLink = external_url && external_url.trim();
+
+    if (!req.file && !hasLink) {
+      return res.status(400).json({ error: 'Unggah file atau masukkan tautan (URL) dokumen.' });
+    }
+
     const docCat = category || 'Lainnya';
     const divId = division_id ? Number(division_id) : null;
     const actor = sanitizeActor(uploaded_by);
     const now = new Date().toISOString();
 
+    let docType = 'file';
+    let docTitle = '';
+    let fileName = '';
+    let storedName = '';
+    let mimeType = 'application/octet-stream';
+    let fileSize = 0;
+    let normalizedUrl = null;
+
+    if (req.file) {
+      docTitle = (title && title.trim()) ? title.trim() : req.file.originalname;
+      fileName = req.file.originalname;
+      storedName = req.file.filename;
+      mimeType = req.file.mimetype || 'application/octet-stream';
+      fileSize = req.file.size;
+    } else {
+      docType = 'link';
+      normalizedUrl = normalizeExternalUrl(external_url);
+      const host = new URL(normalizedUrl).hostname.replace(/^www\./, '');
+      docTitle = (title && title.trim()) ? title.trim() : host;
+      fileName = normalizedUrl;
+      storedName = '';
+      mimeType = 'text/uri-list';
+      fileSize = 0;
+    }
+
     const info = db.prepare(`
       INSERT INTO documents (
         title, category, division_id, description, file_name, stored_name,
-        mime_type, file_size, uploaded_by, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        mime_type, file_size, doc_type, external_url, uploaded_by, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       docTitle,
       docCat,
       divId,
       (description || '').trim(),
-      req.file.originalname,
-      req.file.filename,
-      req.file.mimetype || 'application/octet-stream',
-      req.file.size,
+      fileName,
+      storedName,
+      mimeType,
+      fileSize,
+      docType,
+      normalizedUrl,
       actor,
       now
     );
 
-    logActivity('upload', 'dokumen', `Mengunggah dokumen "${docTitle}" (${docCat})`, actor);
+    const logVerb = docType === 'link' ? 'Menambahkan tautan dokumen' : 'Mengunggah dokumen';
+    logActivity('upload', 'dokumen', `${logVerb} "${docTitle}" (${docCat})`, actor);
     broadcastChange('documents');
     res.status(201).json({ id: Number(info.lastInsertRowid), state: getAllState() });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(400).json({ error: err.message });
   }
 });
 
@@ -558,6 +636,9 @@ app.get('/api/documents/:id/download', (req, res) => {
     const id = Number(req.params.id);
     const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(id);
     if (!doc) return res.status(404).json({ error: 'Dokumen tidak ditemukan.' });
+    if (doc.doc_type === 'link' && doc.external_url) {
+      return res.redirect(doc.external_url);
+    }
     const filePath = path.join(UPLOADS_DIR, path.basename(doc.stored_name));
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({ error: 'File fisik dokumen tidak ditemukan.' });
@@ -576,13 +657,15 @@ app.delete('/api/documents/:id', (req, res) => {
 
     db.prepare('DELETE FROM documents WHERE id = ?').run(id);
 
-    // Only unlink file if not referenced by tasks or other docs
-    const usedByTask = db.prepare('SELECT COUNT(*) AS c FROM tasks WHERE attachment_stored = ?').get(doc.stored_name).c;
-    const usedByDoc = db.prepare('SELECT COUNT(*) AS c FROM documents WHERE stored_name = ?').get(doc.stored_name).c;
-    if (usedByTask === 0 && usedByDoc === 0 && !doc.stored_name.startsWith('sample-')) {
-      const filePath = path.join(UPLOADS_DIR, path.basename(doc.stored_name));
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
+    // Only unlink file if not a link and not referenced elsewhere
+    if (doc.doc_type !== 'link' && doc.stored_name) {
+      const usedByTask = db.prepare('SELECT COUNT(*) AS c FROM tasks WHERE attachment_stored = ?').get(doc.stored_name).c;
+      const usedByDoc = db.prepare('SELECT COUNT(*) AS c FROM documents WHERE stored_name = ?').get(doc.stored_name).c;
+      if (usedByTask === 0 && usedByDoc === 0 && !doc.stored_name.startsWith('sample-')) {
+        const filePath = path.join(UPLOADS_DIR, path.basename(doc.stored_name));
+        if (fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath);
+        }
       }
     }
 

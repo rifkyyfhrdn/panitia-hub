@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { Modal } from './Modal';
 import { DOC_CATEGORIES, DIVISION_COLORS, PRIORITY_META, STATUS_META } from '../lib/format';
-import { Paperclip, X } from 'lucide-react';
+import { Link2, Paperclip, Upload, X } from 'lucide-react';
 
 const STATUS_PROGRESS_DEFAULT = { belum: 0, proses: 50, review: 80, selesai: 100 };
 
 export function TaskModal({ open, task, divisions, members, defaultDivisionId, onClose, onSave }) {
   const [form, setForm] = useState({});
+  const [attachMode, setAttachMode] = useState('file'); // 'file' | 'link'
+  const [attachUrl, setAttachUrl] = useState('');
+  const [attachLabel, setAttachLabel] = useState('');
   const [file, setFile] = useState(null);
   const [removeAttachment, setRemoveAttachment] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -28,6 +31,15 @@ export function TaskModal({ open, task, divisions, members, defaultDivisionId, o
         start_date: task.start_date || today,
         deadline: task.deadline || nextWeek,
       });
+      if (task.attachment_url) {
+        setAttachMode('link');
+        setAttachUrl(task.attachment_url);
+        setAttachLabel(task.attachment_name || '');
+      } else {
+        setAttachMode('file');
+        setAttachUrl('');
+        setAttachLabel('');
+      }
     } else {
       setForm({
         title: '',
@@ -40,6 +52,9 @@ export function TaskModal({ open, task, divisions, members, defaultDivisionId, o
         start_date: today,
         deadline: nextWeek,
       });
+      setAttachMode('file');
+      setAttachUrl('');
+      setAttachLabel('');
     }
     setFile(null);
     setRemoveAttachment(false);
@@ -68,7 +83,12 @@ export function TaskModal({ open, task, divisions, members, defaultDivisionId, o
       fd.append('start_date', form.start_date);
       fd.append('deadline', form.deadline);
       if (removeAttachment) fd.append('remove_attachment', 'true');
-      if (file) fd.append('attachment', file);
+      if (attachMode === 'file' && file) {
+        fd.append('attachment', file);
+      } else if (attachMode === 'link' && attachUrl.trim()) {
+        fd.append('attachment_url', attachUrl.trim());
+        fd.append('attachment_label', attachLabel.trim());
+      }
       await onSave(fd, task?.id);
       onClose();
     } catch (err) {
@@ -220,8 +240,31 @@ export function TaskModal({ open, task, divisions, members, defaultDivisionId, o
         </div>
 
         <div className="form-group">
-          <label className="form-label">Lampiran (opsional, maks. 15 MB)</label>
-          {task?.attachment_name && !removeAttachment && !file && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <label className="form-label">Lampiran (opsional)</label>
+            <div className="segmented" role="tablist">
+              <button
+                type="button"
+                className={`seg-btn ${attachMode === 'file' ? 'active' : ''}`}
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => setAttachMode('file')}
+              >
+                <Upload size={12} />
+                Upload File
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${attachMode === 'link' ? 'active' : ''}`}
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => setAttachMode('link')}
+              >
+                <Link2 size={12} />
+                Tautan (URL)
+              </button>
+            </div>
+          </div>
+
+          {task?.attachment_name && !removeAttachment && !file && !task?.attachment_url && attachMode === 'file' && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 10px', background: 'var(--offwhite)', borderRadius: 8, fontSize: 12.5 }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Paperclip size={13} />
@@ -238,11 +281,59 @@ export function TaskModal({ open, task, divisions, members, defaultDivisionId, o
               </button>
             </div>
           )}
-          <input
-            type="file"
-            className="input"
-            onChange={(e) => setFile(e.target.files?.[0] || null)}
-          />
+
+          {task?.attachment_url && !removeAttachment && attachMode === 'link' && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 10px', background: 'var(--offwhite)', borderRadius: 8, fontSize: 12.5 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <Link2 size={13} />
+                {task.attachment_name || task.attachment_url}
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                style={{ width: 24, height: 24 }}
+                onClick={() => {
+                  setRemoveAttachment(true);
+                  setAttachUrl('');
+                  setAttachLabel('');
+                }}
+                title="Hapus tautan"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
+
+          {attachMode === 'file' ? (
+            <input
+              type="file"
+              className="input"
+              onChange={(e) => {
+                setFile(e.target.files?.[0] || null);
+                setRemoveAttachment(false);
+              }}
+            />
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <input
+                type="text"
+                className="input"
+                placeholder="https://drive.google.com/... atau docs.google.com/..."
+                value={attachUrl}
+                onChange={(e) => {
+                  setAttachUrl(e.target.value);
+                  setRemoveAttachment(false);
+                }}
+              />
+              <input
+                type="text"
+                className="input"
+                placeholder="Label tautan (opsional, contoh: Folder Desain Drive)"
+                value={attachLabel}
+                onChange={(e) => setAttachLabel(e.target.value)}
+              />
+            </div>
+          )}
         </div>
       </form>
     </Modal>
@@ -462,13 +553,16 @@ export function MemberModal({ open, member, divisions, defaultDivisionId, onClos
 }
 
 export function DocumentModal({ open, divisions, defaultActor, onClose, onUpload }) {
+  const [docMode, setDocMode] = useState('file'); // 'file' | 'link'
   const [form, setForm] = useState({});
   const [file, setFile] = useState(null);
+  const [externalUrl, setExternalUrl] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!open) return;
+    setDocMode('file');
     setForm({
       title: '',
       category: 'Proposal',
@@ -477,18 +571,26 @@ export function DocumentModal({ open, divisions, defaultActor, onClose, onUpload
       uploaded_by: defaultActor || 'Tim Panitia',
     });
     setFile(null);
+    setExternalUrl('');
     setError('');
   }, [open, defaultActor]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!file) return setError('Pilih file dokumen terlebih dahulu.');
+    if (docMode === 'file' && !file) return setError('Pilih file dokumen terlebih dahulu.');
+    if (docMode === 'link' && !externalUrl.trim()) return setError('Masukkan tautan (URL) dokumen terlebih dahulu.');
+
     setSaving(true);
     setError('');
     try {
       const fd = new FormData();
-      fd.append('file', file);
-      fd.append('title', form.title || file.name);
+      if (docMode === 'file') {
+        fd.append('file', file);
+        fd.append('title', form.title || file.name);
+      } else {
+        fd.append('external_url', externalUrl.trim());
+        fd.append('title', form.title || '');
+      }
       fd.append('category', form.category);
       fd.append('division_id', form.division_id);
       fd.append('description', form.description || '');
@@ -505,26 +607,75 @@ export function DocumentModal({ open, divisions, defaultActor, onClose, onUpload
   return (
     <Modal
       open={open}
-      title="Unggah Dokumen Baru"
+      title="Tambah Dokumen Baru"
       onClose={onClose}
       footer={
         <>
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>Batal</button>
           <button type="submit" form="doc-form" className="btn btn-primary" disabled={saving}>
-            {saving ? 'Mengunggah...' : 'Unggah Dokumen'}
+            {saving ? 'Menyimpan...' : docMode === 'link' ? 'Simpan Tautan' : 'Unggah Dokumen'}
           </button>
         </>
       }
     >
       <form id="doc-form" onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {error && <div style={{ background: '#FCECEB', color: '#992F2B', padding: '9px 12px', borderRadius: 8, fontSize: 13 }}>{error}</div>}
+
         <div className="form-group">
-          <label className="form-label">Pilih File (maks. 15 MB) *</label>
-          <input type="file" className="input" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+          <label className="form-label">Sumber Dokumen</label>
+          <div className="segmented" role="tablist" style={{ alignSelf: 'flex-start' }}>
+            <button
+              type="button"
+              className={`seg-btn ${docMode === 'file' ? 'active' : ''}`}
+              onClick={() => {
+                setDocMode('file');
+                setError('');
+              }}
+            >
+              <Upload size={14} />
+              Upload File
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${docMode === 'link' ? 'active' : ''}`}
+              onClick={() => {
+                setDocMode('link');
+                setError('');
+              }}
+            >
+              <Link2 size={14} />
+              Tautan (URL)
+            </button>
+          </div>
         </div>
+
+        {docMode === 'file' ? (
+          <div className="form-group">
+            <label className="form-label">Pilih File (maks. 15 MB) *</label>
+            <input type="file" className="input" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+          </div>
+        ) : (
+          <div className="form-group">
+            <label className="form-label">Tautan / URL Dokumen *</label>
+            <input
+              type="text"
+              className="input"
+              placeholder="https://drive.google.com/... atau docs.google.com/..."
+              value={externalUrl}
+              onChange={(e) => setExternalUrl(e.target.value)}
+            />
+            <span className="form-hint">Mendukung Google Drive, Docs, Sheets, Slides, Canva, Figma, Notion, dll.</span>
+          </div>
+        )}
+
         <div className="form-group">
           <label className="form-label">Judul Dokumen</label>
-          <input className="input" placeholder="Otomatis menggunakan nama file jika kosong" value={form.title || ''} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+          <input
+            className="input"
+            placeholder={docMode === 'link' ? 'Contoh: Folder Dokumentasi Google Drive' : 'Otomatis menggunakan nama file jika kosong'}
+            value={form.title || ''}
+            onChange={(e) => setForm({ ...form, title: e.target.value })}
+          />
         </div>
         <div className="form-row">
           <div className="form-group">
@@ -546,7 +697,7 @@ export function DocumentModal({ open, divisions, defaultActor, onClose, onUpload
           <textarea className="textarea" placeholder="Ringkasan isi atau versi dokumen..." value={form.description || ''} onChange={(e) => setForm({ ...form, description: e.target.value })} />
         </div>
         <div className="form-group">
-          <label className="form-label">Diunggah Oleh</label>
+          <label className="form-label">Ditambahkan Oleh</label>
           <input className="input" placeholder="Nama panitia" value={form.uploaded_by || ''} onChange={(e) => setForm({ ...form, uploaded_by: e.target.value })} />
         </div>
       </form>

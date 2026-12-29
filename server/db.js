@@ -66,6 +66,7 @@ export function initDatabase() {
       attachment_name TEXT,
       attachment_stored TEXT,
       attachment_size INTEGER,
+      attachment_url TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (division_id) REFERENCES divisions(id) ON DELETE CASCADE,
@@ -82,6 +83,8 @@ export function initDatabase() {
       stored_name TEXT NOT NULL,
       mime_type TEXT NOT NULL,
       file_size INTEGER NOT NULL DEFAULT 0,
+      doc_type TEXT NOT NULL DEFAULT 'file',
+      external_url TEXT,
       uploaded_by TEXT NOT NULL DEFAULT 'Tim Panitia',
       created_at TEXT NOT NULL,
       FOREIGN KEY (division_id) REFERENCES divisions(id) ON DELETE SET NULL
@@ -97,9 +100,22 @@ export function initDatabase() {
     );
   `);
 
+  // Safe migrations for existing databases already deployed on Railway/Render
+  ensureColumn('tasks', 'attachment_url', 'TEXT');
+  ensureColumn('documents', 'doc_type', "TEXT NOT NULL DEFAULT 'file'");
+  ensureColumn('documents', 'external_url', 'TEXT');
+
   const existing = db.prepare('SELECT COUNT(*) AS count FROM event_meta').get();
   if (existing.count === 0) {
     seedDatabase();
+  }
+}
+
+function ensureColumn(tableName, columnName, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${tableName})`).all();
+  const exists = cols.some((c) => c.name === columnName);
+  if (!exists) {
+    db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition};`);
   }
 }
 

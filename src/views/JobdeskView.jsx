@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ExternalLink,
   Paperclip,
   Pencil,
   Plus,
@@ -125,7 +126,25 @@ export function JobdeskView({
                       <td>
                         <div className="task-title-cell">{task.title}</div>
                         {task.description && <div className="task-desc-cell">{task.description}</div>}
-                        {task.attachment_name && (
+                        {task.attachment_url ? (
+                          <a
+                            href={task.attachment_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              marginTop: 5,
+                              fontSize: 11.5,
+                              color: 'var(--green)',
+                              fontWeight: 600,
+                            }}
+                          >
+                            <ExternalLink size={12} />
+                            {task.attachment_name || 'Buka Tautan'}
+                          </a>
+                        ) : task.attachment_name ? (
                           <a
                             href={`/api/tasks/${task.id}/attachment`}
                             style={{
@@ -141,7 +160,7 @@ export function JobdeskView({
                             <Paperclip size={12} />
                             {task.attachment_name}
                           </a>
-                        )}
+                        ) : null}
                       </td>
                       <td>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 500 }}>
